@@ -90,8 +90,9 @@ class ScrapeCropping:
         reading carries no information about the real crop, and would otherwise look like an
         enormous, perfectly symmetric "alternate cropping" to __deriveCropping -- both derived
         dimensions on a degenerate axis come out equal to (width-1)/(height-1)."""
+        # -an -sn -dn: only the picture matters here -- without them ffmpeg would also decode one of the audio tracks, for nothing
         args = [self.ffmpeg_path, "-ss", str(seekSeconds), "-i", filepath, "-vf", "cropdetect",
-                 "-frames:v", str(self.burst_frame_count), "-f", "null", "-"]
+                 "-frames:v", str(self.burst_frame_count), "-an", "-sn", "-dn", "-f", "null", "-"]
         result = subprocess.run(args, capture_output=True, text=True)
 
         matches = re.findall(r"x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)", result.stderr)
