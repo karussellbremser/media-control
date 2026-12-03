@@ -1009,9 +1009,20 @@
 			color: #f0d49a;
 		}
 
+		/* 3D: dark teal with a glasses icon, so that it stands out; the outline is drawn inside, so the chip is no higher than the others */
 		.versionChip--3d {
-			background: rgba(60, 170, 160, 0.28);
-			color: #a5dcd6;
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			font-weight: 700;
+			letter-spacing: 0.5px;
+			background: #0f1f22;
+			box-shadow: inset 0 0 0 1px #1d6b63;
+			color: #5eead4;
+		}
+
+		.versionChip--3d .glassesIcon {
+			display: block;
 		}
 
 		.versionRows {

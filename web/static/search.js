@@ -307,6 +307,26 @@ document.addEventListener('DOMContentLoaded', () => {
 		return svg;
 	}
 
+	// 3D glasses as they are worn today (a teal frame with smoked lenses, not the red and green ones), for the 3D chip
+	function glassesIcon() {
+		const ns = 'http://www.w3.org/2000/svg';
+		const svg = document.createElementNS(ns, 'svg');
+		svg.setAttribute('viewBox', '0 0 40 18');
+		svg.setAttribute('width', '23');
+		svg.setAttribute('height', '10');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.classList.add('glassesIcon');
+		const path = attributes => {
+			const el = document.createElementNS(ns, 'path');
+			Object.keys(attributes).forEach(name => el.setAttribute(name, attributes[name]));
+			svg.appendChild(el);
+		};
+		path({ d: 'M1 3.6 Q1 1.5 3.2 1.5 H36.8 Q39 1.5 39 3.6 L38 12 Q37.4 16.5 32.6 16.5 H27.6 Q24.4 16.5 23 13.6 L22 11.6 Q20 9.4 18 11.6 L17 13.6 Q15.6 16.5 12.4 16.5 H7.4 Q2.6 16.5 2 12 Z', fill: '#14b8a6' });
+		path({ d: 'M4.4 4.4 H16.8 L15.6 11.6 Q15 13.8 12.4 13.8 H7.8 Q5.2 13.8 4.9 11.6 Z M23.2 4.4 H35.6 L35.1 11.6 Q34.8 13.8 32.2 13.8 H27.6 Q25 13.8 24.4 11.6 Z', fill: '#10252a' });
+		path({ d: 'M6.6 11.4 L10.4 6 M25.4 11.4 L29.2 6', stroke: 'rgba(140, 255, 240, 0.45)', 'stroke-width': '1.6', 'stroke-linecap': 'round' });
+		return svg;
+	}
+
 	// the badge of a series on its cover: "owned / total" episodes, green when all are owned. A series that is on the "won't
 	// add" list is as complete as it will ever get: green too, with a check and the owned count only.
 	function ownershipBadge(owned, total, wontAdd, grid) {
@@ -553,7 +573,14 @@ document.addEventListener('DOMContentLoaded', () => {
 			}
 			chips.appendChild(chip);
 		});
-		v.video.forEach(x => chips.appendChild(makeEl('span', 'versionChip' + (x.kind === 'hdr' ? ' versionChip--hdr' : x.kind === '3d' ? ' versionChip--3d' : ''), x.text)));
+		v.video.forEach(x => {
+			const chip = makeEl('span', 'versionChip' + (x.kind === 'hdr' ? ' versionChip--hdr' : x.kind === '3d' ? ' versionChip--3d' : ''), x.text);
+			if (x.kind === '3d') { // stands out among the chips: a pair of 3D glasses before the text
+				chip.prepend(glassesIcon());
+				chip.title = '3D video';
+			}
+			chips.appendChild(chip);
+		});
 		// the episodes of a season that differ from the rest: a text, or for a differing source {episodes, parts} whose discs link
 		(v.differences || []).forEach(note => {
 			if (typeof note === 'string') {
