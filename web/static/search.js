@@ -307,6 +307,25 @@ document.addEventListener('DOMContentLoaded', () => {
 		return svg;
 	}
 
+	// the name of a language or country with its small flag before it (flag: a file name in static/flags, from the server;
+	// none: the name alone). The flag stays on the line with the name's first word; a long name may wrap after it.
+	function flagged(name, flag) {
+		const whole = document.createDocumentFragment();
+		if (!flag) {
+			whole.append(name);
+			return whole;
+		}
+		const img = document.createElement('img');
+		img.className = 'flag';
+		img.src = '/static/flags/' + flag + '.svg';
+		img.alt = '';
+		const space = name.indexOf(' ');
+		const start = makeEl('span', 'flagStart');
+		start.append(img, space < 0 ? name : name.slice(0, space));
+		whole.append(start, space < 0 ? '' : name.slice(space));
+		return whole;
+	}
+
 	// 3D glasses as they are worn today (a teal frame with smoked lenses, not the red and green ones), for the 3D chip
 	function glassesIcon() {
 		const ns = 'http://www.w3.org/2000/svg';
@@ -613,7 +632,9 @@ document.addEventListener('DOMContentLoaded', () => {
 		if (v.audio.length || audioDifferences.length) {
 			const tracks = makeEl('div');
 			v.audio.forEach(a => {
-				const line = makeEl('div', '', a.text);
+				const line = makeEl('div');
+				if (a.flag) line.append(a.text.slice(0, a.text.length - a.language.length), flagged(a.language, a.flag)); // the text ends with the language
+				else line.append(a.text);
 				if (a.note) line.appendChild(makeEl('span', 'muted', ' (' + a.note + ')'));
 				// where this track comes from, when it differs from the version's general source (files with several tracks)
 				if (a.source) {
@@ -643,7 +664,7 @@ document.addEventListener('DOMContentLoaded', () => {
 		if (v.subtitles.length || subtitleDifferences.length) {
 			const tracks = makeEl('span');
 			v.subtitles.forEach((t, i) => {
-				tracks.appendChild(document.createTextNode((i ? ' \u00B7 ' : '') + t.text));
+				tracks.append(i ? ' \u00B7 ' : '', flagged(t.text, t.flag));
 				if (t.note) tracks.appendChild(makeEl('span', 'muted', ' (' + t.note + ')'));
 			});
 			subtitleDifferences.forEach(text => {
@@ -713,12 +734,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 		// the primary language (only that one: IMDb's further spoken languages are no help here) and the production
 		// countries, the first one first
-		const facts = [[d.languages.slice(0, 1), 'Language', 'Languages'], [d.countries, 'Country', 'Countries']].filter(([names]) => names.length);
+		const facts = [[d.languages.slice(0, 1), d.languageFlags, 'Language', 'Languages'], [d.countries, d.countryFlags, 'Country', 'Countries']].filter(([names]) => names.length);
 		if (facts.length) {
 			const grid = makeEl('div', 'detailGrid');
-			facts.forEach(([names, singular, plural]) => {
+			facts.forEach(([names, nameFlags, singular, plural]) => {
 				grid.appendChild(makeEl('span', 'label', names.length === 1 ? singular : plural));
-				grid.appendChild(makeEl('span', '', names.join(' · '))); // not commas: ISO names have some ("Korea, Republic of")
+				const value = makeEl('span');
+				names.forEach((name, i) => value.append(i ? ' · ' : '', flagged(name, nameFlags[i]))); // not commas: ISO names have some ("Korea, Republic of")
+				grid.appendChild(value);
 			});
 			detailBody.appendChild(grid);
 		}

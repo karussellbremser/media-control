@@ -5,7 +5,7 @@ import sqlite3, os, sys, hashlib, codecs, re, collections, datetime, unicodedata
 import serverconfig
 from model.imdbinterestid import parseInterestID
 from model.media import Media
-from web import authfile, login
+from web import authfile, flags, login
 
 server = Flask(__name__)
 
@@ -442,8 +442,8 @@ def index():
         JOIN media_languages ml ON ml.language_code = le.iso639_3 AND ml.ordering = 1
         GROUP BY le.iso639_3
     """)
-    languages = [(code, name) for code, name, _ in sorted(
-        ((code, "Silent" if code == "zxx" else name, count) for code, name, count in cursor.fetchall()),
+    languages = [(code, name, flags.languageFlag(code)) for code, name, _ in sorted(
+        ((code, flags.languageName(code, name), count) for code, name, count in cursor.fetchall()),
         key=lambda language: (-language[2], language[1]))]
 
     conn.close()
@@ -845,9 +845,21 @@ def _hardcodedSubtitleLanguage(cursor, videoTitle, videoLanguage):
     row = cursor.fetchone()
     return row[0] if row else word.capitalize()
 
+def _countryCodes(cursor, imdb_id):
+    """The alpha-2 codes of the production countries of a title; of its series for an episode, which has none of its own."""
+    cursor.execute("""
+        SELECT c.alpha_2 FROM media m
+        JOIN media_countries mc ON mc.imdb_id = COALESCE(m.series_imdb_id, m.imdb_id)
+        JOIN iso_country_enum c ON c.country_code = mc.country_code
+        WHERE m.imdb_id = ?
+    """, (imdb_id,))
+    return {row[0] for row in cursor.fetchall()}
+
 def _versions(cursor, imdb_id, internal=False, mergeParts=False):
     """The versions of a title as a list of dicts ready to display, sorted by version name (unnamed first):
-    {name, runtime, modified, sources: [{text, url}], video: [{text, kind}], audio: [{text, note}], subtitles: [{text, note}]}.
+    {name, runtime, modified, sources: [{text, url}], video: [{text, kind}], audio: [{text, note, language, flag}],
+    subtitles: [{text, note, flag}]}. flag names the small flag of the track's language (see flags.py; None: none), language is
+    the language's name as an audio track's text ends with it.
     mergeParts=True (the movie view) turns the versions that are the parts of one film with an intermission, a file each, into
     one version that says so in its runtime ("3h 17m (with intermission)"), see _mergeParts.
     sources link to blu-ray.com for discs (dvd/br/uhd); a source that is a fan restoration out of several (a role with
@@ -964,8 +976,9 @@ def _versions(cursor, imdb_id, internal=False, mergeParts=False):
                 chip["text"] = prefix + ": " + chip["text"]
             versions[filename]["sources"].append(chip)
 
+    countries = _countryCodes(cursor, imdb_id) # English takes the flag of the UK or the USA by them
     cursor.execute("""
-        SELECT a.filename, a.format, a.format_commercial, a.channels, a.channel_layout, e.name, a.title
+        SELECT a.filename, a.format, a.format_commercial, a.channels, a.channel_layout, e.name, a.title, e.iso639_3
         FROM media_audio_tracks a JOIN iso_language_enum e ON a.language = e.iso639_3
         WHERE a.imdb_id = ? ORDER BY a.filename, a.track_id
     """, (imdb_id,))
@@ -973,7 +986,7 @@ def _versions(cursor, imdb_id, internal=False, mergeParts=False):
     audioCounts = collections.Counter(track[0] for track in audioTracks)
     cursor.execute("SELECT abbreviation, full_name FROM source_web_provider_enum")
     providers = {abbreviation.upper(): fullName for abbreviation, fullName in cursor.fetchall()}
-    for filename, audioFormat, commercial, channels, layout, language, title in audioTracks:
+    for filename, audioFormat, commercial, channels, layout, language, title, languageCode in audioTracks:
         name = (commercial or audioFormat).replace(" with Dolby Atmos", " Atmos").replace(" with DTS:X", " DTS:X")
         channelsText = _channelsLabel(channels, layout)
         # where a track comes from is said for a file with several tracks; with a single one, the version's general source
@@ -985,21 +998,24 @@ def _versions(cursor, imdb_id, internal=False, mergeParts=False):
             informative = source.pop("informative")
             if audioCounts[filename] == 1 and not informative:
                 source = None
-        versions[filename]["audio"].append({"text": name + (" " + channelsText if channelsText else "") + " \u00B7 " + language,
-                                            "note": _trackNote(label if sourceText else title, language), "source": source})
+        shown = flags.languageName(languageCode, language)
+        versions[filename]["audio"].append({"text": name + (" " + channelsText if channelsText else "") + " \u00B7 " + shown,
+                                            "note": _trackNote(label if sourceText else title, language), "source": source,
+                                            "language": shown, "flag": flags.languageFlag(languageCode, countries)})
 
     cursor.execute("""
-        SELECT s.filename, e.name, s.title, s.forced_track
+        SELECT s.filename, e.name, s.title, s.forced_track, e.iso639_3
         FROM media_subtitle_tracks s JOIN iso_language_enum e ON s.language = e.iso639_3
         WHERE s.imdb_id = ? ORDER BY s.filename, s.track_id
     """, (imdb_id,))
-    for filename, language, title, forced in cursor.fetchall():
+    for filename, language, title, forced, languageCode in cursor.fetchall():
         if filename not in versions:
             continue
         note = _trackNote(title, language)
         if forced and "forced" not in (note or "").lower():
             note = (note + ", " if note else "") + "forced"
-        versions[filename]["subtitles"].append({"text": language, "note": note})
+        versions[filename]["subtitles"].append({"text": flags.languageName(languageCode, language), "note": note,
+                                                "flag": flags.languageFlag(languageCode, countries)})
 
     for filename, (videoTitle, videoLanguage) in videoTracks.items():
         languageName = None
@@ -1009,7 +1025,11 @@ def _versions(cursor, imdb_id, internal=False, mergeParts=False):
             languageName = row[0] if row else None
         hardcoded = _hardcodedSubtitleLanguage(cursor, videoTitle, languageName)
         if hardcoded and filename in versions:
-            versions[filename]["subtitles"].append({"text": hardcoded, "note": "hardcoded"})
+            cursor.execute("SELECT iso639_3 FROM iso_language_enum WHERE name = ?", (hardcoded,))
+            row = cursor.fetchone() # none for a word that names no language
+            code = row[0] if row else None
+            versions[filename]["subtitles"].append({"text": flags.languageName(code, hardcoded), "note": "hardcoded",
+                                                    "flag": flags.languageFlag(code, countries)})
 
     if mergeParts:
         _mergeParts(versions)
@@ -1069,7 +1089,7 @@ def _mergedParts(name, parts):
     tracksOf = lambda part: [(track["text"], track["note"]) for track in part["subtitles"]]
     if len({tuple(sorted(collections.Counter(track for track in tracksOf(part) if not _isForcedSubtitle(track[1])).items(), key=repr)) for part in parts}) > 1:
         return None
-    forced = list(dict.fromkeys(track for part in parts for track in tracksOf(part) if _isForcedSubtitle(track[1])))
+    forced = list({(track["text"], track["note"]): track for part in parts for track in part["subtitles"] if _isForcedSubtitle(track["note"])}.values())
 
     seconds = sum(part["_seconds"] for part in parts)
     rated = [(facet["bitrate"], part["_seconds"]) for facet, part in zip(facets, parts) if facet["bitrate"]]
@@ -1086,8 +1106,7 @@ def _mergedParts(name, parts):
         "runtime": _runtimeText(seconds) + " (with intermission)",
         "runtimeTitle": "\n".join("Part %d %s" % (number, _runtimeText(part["_seconds"])) for number, part in enumerate(parts, 1)),
         "modified": max((part["modified"] for part in parts if part["modified"]), default=None),
-        "subtitles": [{"text": track["text"], "note": track["note"]} for track in parts[0]["subtitles"] if not _isForcedSubtitle(track["note"])]
-                     + [{"text": text, "note": note} for text, note in forced],
+        "subtitles": [track for track in parts[0]["subtitles"] if not _isForcedSubtitle(track["note"])] + forced,
         "_facets": dict(facets[0], bitrate=bitrate),
     })
     return merged
@@ -1256,10 +1275,9 @@ def _seasonBlock(name, members):
                          + ["+ " + label(track) for track in (counter - commonCounter).elements()])
         subtitleGroups.setdefault(text, []).append(episode)
     subtitleDifferences = [_coverage(group) + ": " + text for text, group in subtitleGroups.items()]
-    forced = list(dict.fromkeys(track for version in versions for track in tracksOf(version) if _isForcedSubtitle(track[1])))
+    forced = list({(track["text"], track["note"]): track for version in versions for track in version["subtitles"] if _isForcedSubtitle(track["note"])}.values())
     representative = versions[plainKeys.index(common)]
-    subtitles = [{"text": track["text"], "note": track["note"]} for track in representative["subtitles"] if not _isForcedSubtitle(track["note"])]
-    subtitles += [{"text": text, "note": note} for text, note in forced]
+    subtitles = [track for track in representative["subtitles"] if not _isForcedSubtitle(track["note"])] + forced
 
     seconds = [version["_seconds"] for version in versions]
     if len(seconds) == 1:
@@ -1647,15 +1665,19 @@ def detail(imdb_id):
 
         # languages and production countries as IMDb lists them (the primary one first), by name
         cursor.execute("""
-            SELECT e.name FROM media_languages ml JOIN iso_language_enum e ON ml.language_code = e.iso639_3
+            SELECT e.iso639_3, e.name FROM media_languages ml JOIN iso_language_enum e ON ml.language_code = e.iso639_3
             WHERE ml.imdb_id = ? ORDER BY ml.ordering
         """, (imdb_id,))
-        languages = [row[0] for row in cursor.fetchall()]
+        languageRows = cursor.fetchall()
         cursor.execute("""
-            SELECT e.name FROM media_countries mc JOIN iso_country_enum e ON mc.country_code = e.country_code
+            SELECT e.name, e.alpha_2 FROM media_countries mc JOIN iso_country_enum e ON mc.country_code = e.country_code
             WHERE mc.imdb_id = ? ORDER BY mc.ordering
         """, (imdb_id,))
-        countries = [row[0] for row in cursor.fetchall()]
+        countryRows = cursor.fetchall()
+        languages = [flags.languageName(code, name) for code, name in languageRows]
+        languageFlags = [flags.languageFlag(code, {alpha2 for _, alpha2 in countryRows}) for code, _ in languageRows]
+        countries = [name for name, _ in countryRows]
+        countryFlags = [flags.countryFlag(alpha2) for _, alpha2 in countryRows]
 
         allEpisodesOwned = False
         seasons = []
@@ -1739,8 +1761,10 @@ def detail(imdb_id):
         "plotSummary": plot_summary,
         "interests": interests,
         "languages": languages,
+        "languageFlags": languageFlags,
         "versions": versions,
         "countries": countries,
+        "countryFlags": countryFlags,
         "allEpisodesOwned": allEpisodesOwned,
         "wontAdd": wontAdd,
         "seasons": seasons,

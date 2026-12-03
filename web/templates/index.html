@@ -274,6 +274,29 @@
 			background-color: #eee;
 		}
 
+		/* the small flag before the name of a language or country (see flags.py) */
+		.flag {
+			width: 16px;
+			height: 12px;
+			object-fit: cover;
+			object-position: left;
+			vertical-align: -1px;
+			margin-right: 5px;
+			border-radius: 2px;
+			box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.4);
+		}
+
+		/* where a name in a list has no flag, so that the names stay aligned */
+		.flagSlot {
+			display: inline-block;
+			width: 16px;
+			margin-right: 5px;
+		}
+
+		.flagStart {
+			white-space: nowrap;
+		}
+
 		.language-list label:has(input:checked) {
 			background-color: #3d6fb4;
 			color: white;
@@ -1667,12 +1690,12 @@
 		<div class="language-list">
 			<label>
 				<input type="radio" name="language" class="languageRadio" value="" checked>
-				<span>Any language</span>
+				<span><span class="flagSlot"></span>Any language</span>
 			</label>
-			{% for language_code, language_name in languages %}
+			{% for language_code, language_name, language_flag in languages %}
 				<label>
 					<input type="radio" name="language" class="languageRadio" value="{{ language_code }}">
-					<span>{{ language_name }}</span>
+					<span>{% if language_flag %}<img class="flag" alt="" src="/static/flags/{{ language_flag }}.svg">{% else %}<span class="flagSlot"></span>{% endif %}{{ language_name }}</span>
 				</label>
 			{% endfor %}
 		</div>
