@@ -1,4 +1,4 @@
-"""Which small flag stands before the name of a country or a language in the web UI. The files are web/static/flags/<code>.svg:
+"""Which small flag stands before the name of a country or a language in the web UI, and what a country is called there. The files are web/static/flags/<code>.svg:
 the set of flag-icons (see LICENSE.flag-icons.txt there), plus su (the Soviet Union, from Wikimedia Commons, public domain)
 and an (the Netherlands Antilles of 1959-1986), silent (no linguistic content) and multiple (several languages), which were
 drawn for this project."""
@@ -30,6 +30,41 @@ _LANGUAGE_FLAGS = {
     "tgl": "ph", "tha": "th", "tur": "tr", "ukr": "ua", "urd": "pk", "uzb": "uz", "vie": "vn", "wuu": "cn", "yue": "hk",
     "zho": "cn", "zul": "za",
 }
+
+# The name a country goes by in the web UI where ISO 3166's official one is not what anyone says ("Korea, Republic of"), by
+# that official name as iso_country_enum has it (not by code: CS was Czechoslovakia and later Serbia and Montenegro). Those of
+# iso-codes' common_name entries, plus the like. Every other country keeps its ISO name.
+_COUNTRY_NAMES = {
+    "Bolivia, Plurinational State of": "Bolivia",
+    "Brunei Darussalam": "Brunei",
+    "Burma, Socialist Republic of the Union of": "Burma",
+    "Congo, The Democratic Republic of the": "Democratic Republic of the Congo",
+    "Czechoslovakia, Czechoslovak Socialist Republic": "Czechoslovakia",
+    "Holy See (Vatican City State)": "Vatican City",
+    "Iran, Islamic Republic of": "Iran",
+    "Korea, Democratic People's Republic of": "North Korea",
+    "Korea, Republic of": "South Korea",
+    "Lao People's Democratic Republic": "Laos",
+    "Micronesia, Federated States of": "Micronesia",
+    "Moldova, Republic of": "Moldova",
+    "Palestine, State of": "Palestine",
+    "Russian Federation": "Russia",
+    "Syrian Arab Republic": "Syria",
+    "Taiwan, Province of China": "Taiwan",
+    "Tanzania, United Republic of": "Tanzania",
+    "Upper Volta, Republic of": "Upper Volta",
+    "USSR, Union of Soviet Socialist Republics": "Soviet Union",
+    "Venezuela, Bolivarian Republic of": "Venezuela",
+    "Viet Nam": "Vietnam",
+    "Virgin Islands, British": "British Virgin Islands",
+    "Virgin Islands, U.S.": "U.S. Virgin Islands",
+    "Yugoslavia, (Socialist) Federal Republic of": "Yugoslavia",
+    "Zaire, Republic of": "Zaire",
+}
+
+def countryName(isoName):
+    """The name a country goes by in the web UI, given ISO 3166's: the common one where the official one reads oddly."""
+    return _COUNTRY_NAMES.get(isoName, isoName)
 
 def countryFlag(alpha2):
     """The flag code of a country (ISO 3166-1 alpha-2), or None when there is no file for it."""

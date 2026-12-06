@@ -1676,7 +1676,7 @@ def detail(imdb_id):
         countryRows = cursor.fetchall()
         languages = [flags.languageName(code, name) for code, name in languageRows]
         languageFlags = [flags.languageFlag(code, {alpha2 for _, alpha2 in countryRows}) for code, _ in languageRows]
-        countries = [name for name, _ in countryRows]
+        countries = [flags.countryName(name) for name, _ in countryRows]
         countryFlags = [flags.countryFlag(alpha2) for _, alpha2 in countryRows]
 
         allEpisodesOwned = False
