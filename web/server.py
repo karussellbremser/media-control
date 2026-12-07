@@ -5,7 +5,7 @@ import sqlite3, os, sys, hashlib, codecs, re, collections, datetime, unicodedata
 import serverconfig
 from model.imdbinterestid import parseInterestID
 from model.media import Media
-from web import authfile, flags, login
+from web import authfile, flags, login, sitelog
 
 server = Flask(__name__)
 
@@ -68,8 +68,14 @@ def loginPage():
     # tell which names exist
     if not (check_password_hash(passwordHash or _UNKNOWN_USER_HASH, request.form.get("password", "")) and passwordHash is not None):
         _loginFailures.failed(address)
+        # only an account's own name goes into the log: what else was typed there may well be a password. Attempts
+        # refused by the throttle aren't logged, so guessing can't fill the file
+        sitelog.write(username if passwordHash is not None else "?", "failed",
+                      ("no such user" if passwordHash is None else "wrong password")
+                      + ("; further attempts from this address are refused for a while" if _loginFailures.blocked(address) else ""))
         return _loginPage("Wrong username or password.", username, 401)
     _loginFailures.succeeded(address)
+    sitelog.write(username, "login")
     response = redirect("/")
     response.set_cookie(login.COOKIE_NAME, login.makeCookie(username, passwordHash), max_age=login.COOKIE_MAX_AGE,
                         httponly=True, samesite="Lax", secure=request.is_secure)
@@ -77,6 +83,9 @@ def loginPage():
 
 @server.route('/logout', methods=['POST'])
 def logout():
+    user = _loggedInUser()
+    if user is not None:
+        sitelog.write(user, "logout")
     response = redirect("/login")
     response.delete_cookie(login.COOKIE_NAME, httponly=True, samesite="Lax", secure=request.is_secure)
     return response
@@ -449,7 +458,8 @@ def index():
     conn.close()
     return render_template('index.html', genres=genres, interestGroups=interestGroups, languages=languages,
                             curtain_enabled=serverconfig.CURTAIN_ANIMATION_ENABLED, curtain_style=serverconfig.CURTAIN_STYLE,
-                            title=serverconfig.SERVER_TITLE, login_user=_loggedInUser())
+                            title=serverconfig.SERVER_TITLE, login_user=_loggedInUser(),
+                            site_log=sitelog.enabled())
 
 @server.route('/search')
 def search():
@@ -525,6 +535,85 @@ def search():
     if total is not None:
         response.headers['X-Total-Count'] = str(total)
     return response
+
+def _describeFilters(cursor, args):
+    """The filter and sort settings of a /search request in words, for the site log: only what differs from the page's
+    defaults (movies and series, newest first, nothing else set), so "" when nothing does."""
+    def ticked(name):
+        return args.get(name) == '1'
+
+    def names(table, column, ids):
+        found = {}
+        for i in ids:
+            cursor.execute("SELECT name FROM " + table + " WHERE " + column + " = ?", (i,))
+            row = cursor.fetchone()
+            found[i] = row[0] if row else str(i)
+        return [found[i] for i in ids]
+
+    parts = []
+    if args.get('q', '').strip():
+        parts.append('search: "' + sitelog.clean(args['q'].strip(), 80) + '"')
+
+    if args.get('person'):
+        person = names("people", "imdb_id", [int(args['person'])])[0]
+        roles = [k for k in args.get('person_roles', ','.join(CREDIT_KINDS)).split(',') if k in CREDIT_KINDS]
+        if len(roles) != len(CREDIT_KINDS):
+            person += " (" + (", ".join("based on" if k == "basedon" else k for k in roles) or "no kind of credit") + ")"
+        parts.append("person: " + person)
+
+    movies, series = ticked('movies'), ticked('series')
+    if not (movies and series):
+        parts.append("movies only" if movies else "series only" if series else "neither movies nor series")
+    for key, notKey, label in (('series_mini', 'series_not_mini', "mini series"), ('series_ended', 'series_not_ended', "ended"),
+                               ('series_full', 'series_not_full', "all episodes"), ('video_3d', 'not_video_3d', "3D video"),
+                               ('audio_3d', 'not_audio_3d', "3D audio")):
+        if ticked(key):
+            parts.append(label)
+        elif ticked(notKey):
+            parts.append("not " + label)
+
+    def interests(*keys):
+        return names("interest_enum", "imdb_interest_id", [int(i) for key in keys for i in args.getlist(key)][:40])
+
+    wanted = interests('genres[]', 'interests[]') + ["not " + name for name in interests('notGenres[]', 'notInterests[]')]
+    if wanted:
+        parts.append("genre: " + ", ".join(wanted))
+
+    code = args.get('language')
+    if code:
+        cursor.execute("SELECT name FROM iso_language_enum WHERE iso639_3 = ?", (code,))
+        row = cursor.fetchone()
+        parts.append("language: " + (flags.languageName(code, row[0]) if row else sitelog.clean(code, 10)))
+
+    for label, key in (("year", "year"), ("rating", "rating"), ("votes", "votes")):
+        low, high = (sitelog.clean(args.get(key + end, '').strip(), 12) for end in ('_from', '_to'))
+        if low or high:
+            parts.append(label + ": " + (low if low == high else low + "-" + high if low and high else
+                                         "from " + low if low else "up to " + high))
+
+    sort, order = args.get('sort', 'year'), args.get('order', 'desc')
+    if sort == 'random':
+        parts.append("sort: random")
+    elif (sort, order) != ('year', 'desc'):
+        parts.append("sort: " + sitelog.clean(sort, 12) + (" ascending" if order == 'asc' else " descending"))
+    return " | ".join(parts)
+
+@server.route('/log', methods=['POST'])
+def logFilters():
+    """The page reporting the filter settings in use (see static/search.js): the same fields /search takes. Answers
+    204 whatever happens -- the page has nothing to do about a log that failed."""
+    if sitelog.enabled():
+        try:
+            conn = _connect()
+            try:
+                text = _describeFilters(conn.cursor(), request.form)
+            finally:
+                conn.close()
+            if text:
+                sitelog.write(_loggedInUser(), "filter", text)
+        except (sqlite3.Error, ValueError, OverflowError) as e:
+            print("warning: filter settings not logged: " + str(e), file=sys.stderr)
+    return Response(status=204)
 
 # covers rarely change, so the browser may keep using its stored copy for a week without asking the server
 # (Flask's default is "no-cache", i.e. one revalidating request per cover on every page visit -- dozens per
@@ -1748,6 +1837,9 @@ def detail(imdb_id):
     except sqlite3.Error as e:
         return jsonify({"error": str(e)}), 503
 
+    if sitelog.enabled():
+        years = "" if start_year is None else " (%s%s)" % (start_year, "-" + str(end_year) if end_year and end_year != start_year else "")
+        sitelog.write(_loggedInUser(), "detail", "tt%07d %s%s" % (imdb_id, original_title, years))
     return jsonify({
         "imdbId": imdb_id,
         "title": original_title,

@@ -6,6 +6,7 @@
     python deploy/deploy.py full [--prune]             both, switched over together -- for code that needs a
                                                 changed database format (e.g. a new column)
     python deploy/deploy.py rollback [--db]            back to the previous version (and, with --db, database)
+    python deploy/deploy.py log [-n N | --all | --save]  the site log: who logged in, filtered and opened what
 
 Every command takes --dry-run (prints what it would change on the server, changes nothing) and -y/--yes
 (no confirmation prompt). Connection details live in deploy/deploy.ini (copy deploy/deploy.example.ini). Needs the
@@ -57,6 +58,8 @@ DATA_DIR = "data"
 DB_NAME = "myMovieDB.db"
 COVER_DIRS = ("covers_small", "covers")
 HIDDEN_NAME = "hidden_interests.txt"
+SITE_LOG = "/logs/site.log"  # inside the container -- must match deploy/config.docker.ini
+SITE_LOG_COPY = os.path.join(ROOT, "data", "server-site.log")  # what "log --save" writes
 IMAGE = "media-control"  # compose.yaml's image and service name
 CONTAINER_PORT = 5000  # the [server] port of deploy/config.docker.ini, i.e. what compose.yaml publishes
 
@@ -438,6 +441,7 @@ def runSmoke(snapshotPath):
     serverconfig.DB_PATH = snapshotPath
     import web.server as webserver
     webserver.AUTH_CREDENTIALS = None
+    serverconfig.SERVER_LOG_PATH = None  # the smoke test's requests aren't visits
     client = webserver.server.test_client()
     requests = 0
 
@@ -638,6 +642,11 @@ def verifyRemote(remote, expectedRows, sampleCovers):
             print("   the app reads covers (%d sampled)" % len(sampleCovers))
         else:
             problems.append("the app can't read covers (permissions?): " + (result.stderr or result.stdout).strip()[-300:])
+    # only a warning: a log that can't be written doesn't stop the site. (A version from before the log has no path.)
+    code = "import serverconfig as c; p = getattr(c, 'SERVER_LOG_PATH', None); p and open(p, 'a').close(); print('ok')"
+    result = remote.run("docker compose exec -T " + IMAGE + " python -c " + shlex.quote(code), capture=True, check=False)
+    if "ok" not in result.stdout:
+        print("   WARNING: the app can't write the site log: " + (result.stderr or result.stdout).strip()[-300:])
     if problems:
         print("   PROBLEMS:\n      - " + "\n      - ".join(problems))
         logs = remote.run("docker compose logs --tail 25 2>&1", capture=True, check=False)
@@ -863,6 +872,25 @@ def cmdRollback(args, remote):
     print("\nrolled back")
 
 
+def cmdLog(args, remote):
+    """Shows the site log, or saves a copy of it here. Only reads."""
+    shown = "cat" if args.all or args.save else "tail -n %d" % args.lines
+    command = "if [ -f %s ]; then %s %s; fi" % (SITE_LOG, shown, SITE_LOG)
+    result = remote.run("docker compose exec -T " + IMAGE + " sh -c " + shlex.quote(command), readonly=True,
+                        capture=True, check=False)
+    if result.returncode != 0:
+        raise DeployError("couldn't read the log on the server -- is the container running?\n" + result.stderr.strip()[-300:])
+    if not result.stdout:
+        print("nothing has been logged yet")
+    elif args.save:
+        os.makedirs(os.path.dirname(SITE_LOG_COPY), exist_ok=True)
+        with open(SITE_LOG_COPY, "w", encoding="utf-8") as f:
+            f.write(result.stdout)
+        print("%d lines saved to %s" % (len(result.stdout.splitlines()), SITE_LOG_COPY))
+    else:
+        _emit(result.stdout.encode("utf-8"), "out")  # as bytes: titles with any characters, whatever the console's code page
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def main():
@@ -887,6 +915,11 @@ def main():
     full.add_argument("--skip-git-check", action="store_true", help="don't insist that HEAD is pushed and clean")
     rollback = commands.add_parser("rollback", parents=[common], help="back to the previous version")
     rollback.add_argument("--db", action="store_true", help="also restore the previous database")
+    log = commands.add_parser("log", parents=[common], help="the site log: who logged in, filtered and opened what")
+    shown = log.add_mutually_exclusive_group()
+    shown.add_argument("-n", "--lines", type=int, default=50, help="how many of the last lines to show (default: 50)")
+    shown.add_argument("--all", action="store_true", help="show the whole log")
+    shown.add_argument("--save", action="store_true", help="save the whole log to data/server-site.log")
     smoke = commands.add_parser("_smoke")  # internal: child process of the smoke test
     smoke.add_argument("snapshot")
     args = parser.parse_args()
@@ -916,6 +949,8 @@ def main():
             cmdFull(args, remote, paths, branch, workDir)
         elif args.command == "rollback":
             cmdRollback(args, remote)
+        elif args.command == "log":
+            cmdLog(args, remote)
     except DeployError as e:
         print("\nERROR: " + str(e))
         return 1

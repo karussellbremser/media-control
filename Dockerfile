@@ -20,7 +20,8 @@ COPY web/ web/
 # serverconfig.py refuses to start without a config.ini; this one points the data paths at /data
 COPY deploy/config.docker.ini config.ini
 
-RUN useradd --system --no-create-home app
+# /logs is where the site log goes: the volume compose.yaml mounts there takes its owner from this folder
+RUN useradd --system --no-create-home app && mkdir /logs && chown app /logs
 USER app
 
 # host, port and worker count: web/gunicorn.conf.py, reading config.ini's [server] section

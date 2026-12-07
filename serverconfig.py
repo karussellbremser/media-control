@@ -38,3 +38,7 @@ if CURTAIN_STYLE not in ("classic", "reserved"):
 # optional: puts the whole web UI behind a login form when set (see web/server.py's requireLogin)
 _authFile = parser.get("server", "auth_file", fallback="").strip()
 SERVER_AUTH_FILE = resolve(_authFile) if _authFile else None
+# optional: the site log (see web/sitelog.py), and the time zone its times are in (default: the machine's own)
+_logPath = parser.get("server", "log_path", fallback="").strip()
+SERVER_LOG_PATH = resolve(_logPath) if _logPath else None
+SERVER_LOG_TIMEZONE = parser.get("server", "log_timezone", fallback="").strip() or None

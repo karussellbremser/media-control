@@ -102,6 +102,7 @@ Then edit `config.ini` with your own paths and settings -- see `config.example.i
 - `curtain_animation` — whether a theater-curtain-opening animation plays on page load (real loads only, never on an in-place filter/search/sort update)
 - `curtain_style` — `classic` (red velvet, gold scalloped valance) or `reserved` (warm greige, echoing the page's own light-gray palette)
 - `auth_file` — optional: a one-line `username:password-hash` file; when set, the whole web UI sits behind a login form (see "Hosting the web UI with Docker")
+- `log_path` / `log_timezone` — optional: the site log (see "Hosting the web UI with Docker") and the time zone of its times (default: the machine's own; on Windows a zone name needs the `tzdata` package). Nothing is logged without `log_path`
 
 **`[web_providers]`**
 - abbreviation-to-full-name mappings for streaming/purchase sources you track
@@ -141,6 +142,8 @@ python -m web.authfile remove yourname     # refuses to remove the last user
 python -m web.authfile list
 ```
 
+**Site log.** With `[server]` `log_path` set (the image's config does), the web UI appends one line per event to that file: logins, logouts and failed logins (a name that is no account is written as `?`, since it may be a mistyped password, and attempts the throttle refuses aren't logged), the filter and sort settings used (only what differs from the defaults, once they have stayed unchanged for 3 seconds or a title is opened) and the titles opened, each with the logged-in user (`-` without a login) and the client address. On the server it lies in a Docker volume of its own, so it survives updates; it is never rotated or trimmed. If others have a login, tell them it is kept.
+
 **First deployment** (on the server, then from the machine that owns the library; `user@server` is your login):
 
 ```bash
@@ -164,6 +167,7 @@ python deploy/deploy.py content                # new/changed covers and the curr
 python deploy/deploy.py code                   # the server code, as pushed to GitHub
 python deploy/deploy.py full                   # both, switched over together (code that needs a changed database format, e.g. a new column)
 python deploy/deploy.py rollback [--db]        # back to the previous version (and, with --db, the previous database)
+python deploy/deploy.py log                    # the last 50 lines of the site log (-n 500, --all, or --save to data/server-site.log)
 ```
 
 Every command takes `--dry-run` (prints what it would change on the server, changes nothing) and `-y` (no confirmation prompt); `content` and `full` take `--prune` (also delete covers that exist on the server only, which are otherwise just reported) and `--skip-covers`, `content` also `--skip-db`. What it does and checks:

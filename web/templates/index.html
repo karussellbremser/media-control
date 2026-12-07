@@ -1560,7 +1560,7 @@
 		}
     </style>
 </head>
-<body>
+<body{% if site_log %} data-site-log{% endif %}>
 	{% if curtain_enabled %}
 	<div id="curtainOverlay"{% if curtain_style == 'reserved' %} class="reserved"{% endif %}>
 		<div class="curtainPanel" id="curtainLeft"></div>

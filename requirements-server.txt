@@ -1,2 +1,4 @@
 flask==3.1.3
 gunicorn==23.0.0
+# time zone names for the site log's log_timezone, where the system has none of its own
+tzdata==2025.2

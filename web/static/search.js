@@ -112,6 +112,39 @@ document.addEventListener('DOMContentLoaded', () => {
 	
 	let debounceTimer;
 	let currentOrder = 'desc';
+
+	// The site log (config.ini's [server] log_path): the page reports the filter settings once they have stayed the same
+	// for FILTER_LOG_DELAY_MS -- not every keystroke on the way there -- or at once when a title is opened or the page left.
+	const siteLog = document.body.hasAttribute('data-site-log');
+	const FILTER_LOG_DELAY_MS = 3000;
+	let reportedFilters = null; // the settings last reported
+	let pendingFilters = null;
+	let filterLogTimer = null;
+
+	function noteFilters(params) {
+		if (!siteLog) return;
+		const settings = new URLSearchParams(params);
+		settings.delete('page');
+		settings.delete('seed');
+		const text = settings.toString();
+		clearTimeout(filterLogTimer);
+		pendingFilters = null;
+		if (reportedFilters === null) reportedFilters = text; // the page's own first search, with the default settings
+		if (text === reportedFilters) return;
+		pendingFilters = text;
+		filterLogTimer = setTimeout(reportFilters, FILTER_LOG_DELAY_MS);
+	}
+
+	function reportFilters() {
+		clearTimeout(filterLogTimer);
+		if (pendingFilters === null) return;
+		reportedFilters = pendingFilters;
+		pendingFilters = null;
+		// keepalive: also gets there when the page is being left; a report that fails is simply lost
+		fetch('/log', { method: 'POST', body: new URLSearchParams(reportedFilters), keepalive: true }).catch(() => {});
+	}
+
+	window.addEventListener('pagehide', reportFilters);
 	
 	const PAGE_SIZE = 50; // must match the page size (limit) server.py's /search returns
 	// "random" sort: a fresh seed is drawn each time that option is SELECTED (see the sortSelect change
@@ -1009,6 +1042,7 @@ document.addEventListener('DOMContentLoaded', () => {
 	}
 
 	function openDetail(imdb_id, pushHistory = true, titleHint = '', focus = null) {
+		reportFilters(); // the settings the title was found with come before it in the site log
 		const requestId = ++detailRequestId;
 		pendingReveal = null;
 		const wasOpen = !detailBackdrop.classList.contains('hidden');
@@ -1401,6 +1435,8 @@ document.addEventListener('DOMContentLoaded', () => {
 				params.append('notInterests[]', cb.value);
 			}
 		});
+
+		if (!append) noteFilters(params);
 
 		let totalCount = null; // only sent with the first page (see server.py's search)
         fetch(`/search?${params.toString()}`, { signal: thisSearchController.signal })

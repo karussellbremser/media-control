@@ -23,6 +23,8 @@ services:
       # (see README) would otherwise leave the container looking at the old file
       - ./data:/data:ro
       - ./auth.txt:/run/auth.txt:ro
+      # the site log: the one thing the app writes. A volume of its own, so it survives rebuilding the image
+      - logs:/logs
     read_only: true
     tmpfs:
       - /tmp
@@ -30,3 +32,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  logs:
