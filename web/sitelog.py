@@ -1,4 +1,4 @@
-"""The site log: one line per event -- logins and logouts, the filter settings used, the titles opened -- appended to
+"""The site log: one line per event -- logins and logouts, page loads, the filter settings used, the titles opened -- appended to
 the file config.ini's [server] log_path names. Without that key nothing is logged. A line reads
 "<date> <time>  <user>  <client address>  <event>  <text>"; the user is "-" when the web UI has no login."""
 import datetime

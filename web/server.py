@@ -456,6 +456,7 @@ def index():
         key=lambda language: (-language[2], language[1]))]
 
     conn.close()
+    sitelog.write(_loggedInUser(), "visit") # the page itself being loaded, reloads included
     return render_template('index.html', genres=genres, interestGroups=interestGroups, languages=languages,
                             curtain_enabled=serverconfig.CURTAIN_ANIMATION_ENABLED, curtain_style=serverconfig.CURTAIN_STYLE,
                             title=serverconfig.SERVER_TITLE, login_user=_loggedInUser(),

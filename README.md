@@ -142,7 +142,7 @@ python -m web.authfile remove yourname     # refuses to remove the last user
 python -m web.authfile list
 ```
 
-**Site log.** With `[server]` `log_path` set (the image's config does), the web UI appends one line per event to that file: logins, logouts and failed logins (a name that is no account is written as `?`, since it may be a mistyped password, and attempts the throttle refuses aren't logged), the filter and sort settings used (only what differs from the defaults, once they have stayed unchanged for 3 seconds or a title is opened) and the titles opened, each with the logged-in user (`-` without a login) and the client address. On the server it lies in a Docker volume of its own, so it survives updates; it is never rotated or trimmed. If others have a login, tell them it is kept.
+**Site log.** With `[server]` `log_path` set (the image's config does), the web UI appends one line per event to that file: logins, logouts and failed logins (a name that is no account is written as `?`, since it may be a mistyped password, and attempts the throttle refuses aren't logged), every load of the page (reloads included), the filter and sort settings used (only what differs from the defaults, once they have stayed unchanged for 3 seconds or a title is opened) and the titles opened, each with the logged-in user (`-` without a login) and the client address. On the server it lies in a Docker volume of its own, so it survives updates; it is never rotated or trimmed. If others have a login, tell them it is kept.
 
 **First deployment** (on the server, then from the machine that owns the library; `user@server` is your login):
 
