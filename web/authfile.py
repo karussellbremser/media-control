@@ -6,8 +6,9 @@ line tool that adds, changes and removes users -- run from the project root:
     python -m web.authfile remove NAME
     python -m web.authfile list
 
-`--file PATH` names another file than auth.txt. The server reads the file only at start, so after changing the one
-on a server, restart the container (see README.md, "Hosting the web UI with Docker").
+`--file PATH` names another file than auth.txt. This only changes the file here: to add or remove a user of the
+hosted web UI, `python deploy/deploy.py user add|remove NAME` does that and puts the file on the server too (see
+README.md, "Hosting the web UI with Docker").
 
 Deliberately independent of serverconfig/config.ini and of Flask, so the tool needs nothing but werkzeug.
 """
@@ -96,15 +97,23 @@ def _write(path, lines):
     os.replace(temporary, path)
 
 
-def _checkName(username):
+def checkName(username):
     if not username or ":" in username or any(ord(c) < 32 or ord(c) == 127 for c in username) or username != username.strip():
         raise AuthFileError("a user name can't be empty, start or end with a space, or contain ':' or control characters")
+
+
+def askPassword(username):
+    """The new password for username, typed twice."""
+    password = getpass.getpass("password for " + username + ": ")
+    if password != getpass.getpass("again: "):
+        raise AuthFileError("the two passwords differ -- nothing changed")
+    return password
 
 
 def addUser(path, username, password):
     """Adds username with that password, or sets the new password of an existing one. Returns True if the user
     was new. The other lines of the file stay as they are."""
-    _checkName(username)
+    checkName(username)
     if not password:
         raise AuthFileError("the password can't be empty")
     entry = username + ":" + generate_password_hash(password)
@@ -157,11 +166,8 @@ def main(argv=None):
             removeUser(args.file, args.name)
             print("Removed " + args.name + " from " + args.file)
         else:
-            _checkName(args.name)
-            password = getpass.getpass("password for " + args.name + ": ")
-            if password != getpass.getpass("again: "):
-                raise AuthFileError("the two passwords differ -- nothing changed")
-            created = addUser(args.file, args.name, password)
+            checkName(args.name)
+            created = addUser(args.file, args.name, askPassword(args.name))
             print(("Added " if created else "Changed the password of ") + args.name + " in " + args.file)
     except (AuthFileError, OSError) as e:
         sys.exit(str(e))

@@ -142,6 +142,13 @@ python -m web.authfile remove yourname     # refuses to remove the last user
 python -m web.authfile list
 ```
 
+These change only the file on your machine. Once the web UI is hosted, add and remove users with `deploy.py` instead, which puts the file on the server too:
+
+```bash
+python deploy/deploy.py user add yourname      # a further user, or a new password
+python deploy/deploy.py user remove yourname
+```
+
 **Site log.** With `[server]` `log_path` set (the image's config does), the web UI appends one line per event to that file: logins, logouts and failed logins (a name that is no account is written as `?`, since it may be a mistyped password, and attempts the throttle refuses aren't logged), every load of the page (reloads included), the filter and sort settings used (only what differs from the defaults, once they have stayed unchanged for 3 seconds or a title is opened) and the titles opened, each with the logged-in user (`-` without a login) and the client address. On the server it lies in a Docker volume of its own, so it survives updates; it is never rotated or trimmed. If others have a login, tell them it is kept.
 
 **First deployment** (on the server, then from the machine that owns the library; `user@server` is your login):
@@ -168,6 +175,7 @@ python deploy/deploy.py code                   # the server code, as pushed to G
 python deploy/deploy.py full                   # both, switched over together (code that needs a changed database format, e.g. a new column)
 python deploy/deploy.py rollback [--db]        # back to the previous version (and, with --db, the previous database)
 python deploy/deploy.py log                    # the last 50 lines of the site log (-n 500, --all, or --save to data/server-site.log)
+python deploy/deploy.py user add|remove NAME   # a user of the login, in your auth.txt and on the server
 ```
 
 Every command takes `--dry-run` (prints what it would change on the server, changes nothing) and `-y` (no confirmation prompt); `content` and `full` take `--prune` (also delete covers that exist on the server only, which are otherwise just reported) and `--skip-covers`, `content` also `--skip-db`. What it does and checks:
@@ -179,7 +187,8 @@ Every command takes `--dry-run` (prints what it would change on the server, chan
 - `full` builds the new image while the old container keeps serving, and only then switches database and container over, so the downtime is just the restart (a few seconds). `code` does the same without the database.
 - After a restart or a database swap, the result is verified from inside the container: it answers on its port, its own user can read the database (the row count must match what was uploaded) and the covers. If not, the previous code and database are restored automatically.
 - The port the app answers on is asked of docker compose, so `.env` on the server stays the only place `HOST_PORT` is set. A `code` or `full` deploy to a server whose `.env` doesn't have it yet (from before `compose.yaml` required it) shows that in its plan and writes the port the running container publishes.
-- Permissions on `data/` are fixed after every upload (rootless Docker needs the files and folders world-readable), and `hidden_interests.txt` is uploaded and the container restarted when it changed. `auth.txt` is never uploaded by `deploy.py`, and only read at server start: after changing it (adding a user, a new password), `scp` it to the server as in the first deployment and run `docker compose restart` there. An `auth.txt` from before several users were supported (a single line) keeps working as it is.
+- Permissions on `data/` are fixed after every upload (rootless Docker needs the files and folders world-readable), and `hidden_interests.txt` is uploaded and the container restarted when it changed. An `auth.txt` from before several users were supported (a single line) keeps working as it is.
+- `auth.txt` only goes to the server with the `user` command, never with `content`, `code` or `full`. The command refuses if uploading your file would drop or change a user other than the one named, restarts the app (the file is only read at start), puts the old file back if the app doesn't come up with the new one, and changes your own file only after that.
 
 `deploy/config.docker.ini` is the image's own config and is separate from your local `config.ini`; it only has to carry what `serverconfig.py` reads, so options for scanning, scraping and the like never need adding there.
 

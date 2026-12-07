@@ -7,6 +7,7 @@
                                                 changed database format (e.g. a new column)
     python deploy/deploy.py rollback [--db]            back to the previous version (and, with --db, database)
     python deploy/deploy.py log [-n N | --all | --save]  the site log: who logged in, filtered and opened what
+    python deploy/deploy.py user add|remove NAME       a user of the login: auth.txt here and on the server
 
 Every command takes --dry-run (prints what it would change on the server, changes nothing) and -y/--yes
 (no confirmation prompt). Connection details live in deploy/deploy.ini (copy deploy/deploy.example.ini). Needs the
@@ -29,8 +30,12 @@ What it does and checks:
   * After a restart or a swap the result is verified: the container answers on its port, and the
     container's own user can read the database (row count must match) and the covers. If not, the previous
     version is restored automatically.
+  * auth.txt (the login) only goes to the server with the user command, never with content, code or full. It
+    refuses if that would drop or change a user other than the one named (the server's file has something
+    yours doesn't), restarts the app, puts the old file back if that fails, and only then saves yours.
 """
 import argparse
+import base64
 import configparser
 import datetime
 import hashlib
@@ -60,6 +65,9 @@ COVER_DIRS = ("covers_small", "covers")
 HIDDEN_NAME = "hidden_interests.txt"
 SITE_LOG = "/logs/site.log"  # inside the container -- must match deploy/config.docker.ini
 SITE_LOG_COPY = os.path.join(ROOT, "data", "server-site.log")  # what "log --save" writes
+AUTH_NAME = "auth.txt"  # the login, next to compose.yaml on the server, which mounts it into the container...
+AUTH_IN_CONTAINER = "/run/auth.txt"  # ...here
+AUTH_FILE = os.path.join(ROOT, AUTH_NAME)  # the one on this machine
 IMAGE = "media-control"  # compose.yaml's image and service name
 CONTAINER_PORT = 5000  # the [server] port of deploy/config.docker.ini, i.e. what compose.yaml publishes
 
@@ -293,6 +301,7 @@ class Remote:
         self.dir = section["remote_dir"]
         self.prefix = section.get("remote_prefix", "").strip()
         host, user = section["host"], section["user"]
+        self.connectionName = user + "@" + host
         port = int(section.get("port", "").strip() or 22)
         identityFile = os.path.expanduser(section.get("identity_file", "").strip()) or None
         knownHosts = os.path.expanduser(section.get("known_hosts_file", "").strip()) or None
@@ -891,6 +900,139 @@ def cmdLog(args, remote):
         _emit(result.stdout.encode("utf-8"), "out")  # as bytes: titles with any characters, whatever the console's code page
 
 
+# ----------------------------------------------------------------------------------------------- users
+
+def readServerLogins(remote, workDir):
+    """Fetches the server's auth.txt (byte for byte, so it can be put back) into workDir. Returns (that
+    copy's path, {username: hash})."""
+    from web import authfile
+    result = remote.run("base64 " + AUTH_NAME, readonly=True, capture=True, check=False)
+    if result.returncode != 0:
+        raise DeployError("can't read " + AUTH_NAME + " on the server (the first deployment copies it there, see README.md): " +
+                          result.stderr.strip())
+    path = os.path.join(workDir, AUTH_NAME + ".server")
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(result.stdout))
+    try:
+        return path, authfile.read(path)
+    except authfile.AuthFileError as e:
+        raise DeployError("the server's " + AUTH_NAME + " is unusable: " + str(e))
+
+
+def switchLogins(remote, path):
+    """Puts the login file at path on the server and restarts the app. Written into the existing file, not
+    renamed over it, so it keeps its permissions and stays the file the container has mounted."""
+    new = AUTH_NAME + ".new"
+    remote.uploadFile(path, new)
+    if not remote.dry:
+        got = remote.run("sha256sum " + new + " | cut -d' ' -f1", capture=True).stdout.strip()
+        if got != sha256(path):
+            remote.run("rm -f " + new)
+            raise DeployError("the uploaded login file doesn't match the local one (checksum) -- nothing changed")
+    remote.run("cat " + new + " > " + AUTH_NAME + " && rm " + new)
+    remote.run("docker compose restart")
+
+
+def verifyLogins(remote, path):
+    """True if the restarted app answers and the login file it sees is the one at path."""
+    ok, message = healthCheck(remote)
+    print("   health check: " + message)
+    if not ok:
+        return False
+    code = "import hashlib; print(hashlib.sha256(open('" + AUTH_IN_CONTAINER + "', 'rb').read()).hexdigest())"
+    result = remote.run("docker compose exec -T " + IMAGE + " python -c " + shlex.quote(code), capture=True, check=False)
+    if result.stdout.strip() != sha256(path):
+        print("   the app doesn't see the new login file " + result.stderr.strip()[-300:])
+        return False
+    print("   the app has the new login file")
+    return True
+
+
+def cmdUser(args, remote, workDir):
+    """Adds a user, changes a password or removes a user: on the server, and then in auth.txt here."""
+    from web import authfile
+    name, removing = args.name, args.action == "remove"
+    newPath = os.path.join(workDir, AUTH_NAME)
+    try:
+        local = authfile.read(AUTH_FILE)
+        authfile.checkName(name)
+        checkRemote(remote)
+        oldPath, server = readServerLogins(remote, workDir)
+
+        # what the upload would do to anybody else: the whole file goes up
+        lost = ["%s (%s)" % (other, "isn't in your auth.txt" if other not in local else "has another password in your auth.txt")
+                for other in server if other != name and local.get(other) != server[other]]
+        if lost:
+            raise DeployError("the server's " + AUTH_NAME + " differs from yours for: " + ", ".join(lost) + ".\n"
+                              "Uploading yours would undo that, so nothing was changed. Run this command for that user first, or\n"
+                              "copy the server's file here (scp " + remote.connectionName + ":" + remote.dir + "/" + AUTH_NAME + " " +
+                              AUTH_NAME + ") and try again.")
+        if removing and name not in local and name not in server:
+            raise DeployError("there is no user " + name + ", neither here nor on the server")
+
+        shutil.copyfile(AUTH_FILE, newPath)
+        if removing:
+            if name in local:
+                authfile.removeUser(newPath, name)
+        elif not args.dry_run:
+            authfile.addUser(newPath, name, authfile.askPassword(name))
+        else:
+            authfile.addUser(newPath, name, "dry run")  # stands in for the file that would be uploaded
+        new = authfile.read(newPath)
+    except (authfile.AuthFileError, OSError) as e:
+        raise DeployError(str(e))
+
+    if new == server:  # only a removal of somebody the server doesn't have gets here
+        confirm(args, [name + " isn't on the server: only remove them from your " + AUTH_NAME])
+        if not args.dry_run:
+            saveLogins(newPath)
+        return
+
+    if removing and name not in server:
+        lines = ["remove " + name + " from your " + AUTH_NAME + " (the server doesn't have them)"]
+    elif removing:
+        lines = ["remove the user " + name + " (which ends their logins)"]
+    elif name in server:
+        lines = ["change the password of " + name + " (which ends their logins)"]
+    else:
+        lines = ["add the user " + name]
+    others = [other for other in new if other != name and other not in server]
+    if others:
+        lines.append("also add " + ", ".join(others) + " (in your " + AUTH_NAME + ", not on the server yet)")
+    lines += ["upload " + AUTH_NAME + " and restart the app (a few seconds of downtime)",
+              "verify; put the old file back if that fails, otherwise save the change in your " + AUTH_NAME]
+    confirm(args, lines)
+
+    step("updating the login on the server")
+    if remote.dry:
+        switchLogins(remote, newPath)
+        print("\n[dry-run] done; would verify, then change " + AUTH_FILE)
+        return
+    try:
+        switchLogins(remote, newPath)
+        step("verifying")
+        good = verifyLogins(remote, newPath)
+    except DeployError as e:
+        print("   " + str(e))
+        good = False
+    if not good:
+        step("putting the old login file back")
+        switchLogins(remote, oldPath)
+        if not verifyLogins(remote, oldPath):
+            raise DeployError("the server still has problems with its old login file back -- check docker compose logs there")
+        raise DeployError("it didn't work: the server has its old login file again, and yours is unchanged")
+    saveLogins(newPath)
+    print("\ndone: " + ("removed " if removing else "changed the password of " if name in server else "added ") + name)
+
+
+def saveLogins(path):
+    """The login file at path becomes the one here (renamed into place, so it is never half written)."""
+    temporary = AUTH_FILE + ".tmp"
+    shutil.copyfile(path, temporary)
+    os.replace(temporary, AUTH_FILE)
+    print("   saved " + AUTH_FILE)
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def main():
@@ -920,6 +1062,10 @@ def main():
     shown.add_argument("-n", "--lines", type=int, default=50, help="how many of the last lines to show (default: 50)")
     shown.add_argument("--all", action="store_true", help="show the whole log")
     shown.add_argument("--save", action="store_true", help="save the whole log to data/server-site.log")
+    user = commands.add_parser("user", help="add or remove a user of the login, here and on the server")
+    actions = user.add_subparsers(dest="action", required=True)
+    actions.add_parser("add", parents=[common], help="add a user, or change the password of an existing one").add_argument("name")
+    actions.add_parser("remove", parents=[common], help="remove a user").add_argument("name")
     smoke = commands.add_parser("_smoke")  # internal: child process of the smoke test
     smoke.add_argument("snapshot")
     args = parser.parse_args()
@@ -951,6 +1097,8 @@ def main():
             cmdRollback(args, remote)
         elif args.command == "log":
             cmdLog(args, remote)
+        elif args.command == "user":
+            cmdUser(args, remote, workDir)
     except DeployError as e:
         print("\nERROR: " + str(e))
         return 1
