@@ -503,13 +503,14 @@ class DBControl:
             )""")
 
             # imdb interest ids already known to be of a deliberately ignored kind -- franchise-type
-            # (e.g. "Evil Dead") and language-type (e.g. "German") chips.
-            # Neither is ever attached to any medium or added to interest_enum: a franchise
-            # relationship is already covered via media_connections/MediaConnection, and languages
+            # (e.g. "Evil Dead"), language-type (e.g. "German") and studio-type (e.g. "Searchlight
+            # Pictures") chips.
+            # None is ever attached to any medium or added to interest_enum: a franchise
+            # relationship is already covered via media_connections/MediaConnection, languages
             # come from the Details section instead (media_languages), since IMDb only has a language
-            # chip for some languages. This table exists purely so such a chip doesn't need to be
-            # re-classified (an extra IMDb page visit) on every future sync. Populated additively as
-            # new ones are discovered, see ScrapeIMDbOnline.__classifyChips /
+            # chip for some languages, and a studio isn't a genre. This table exists purely so such a
+            # chip doesn't need to be re-classified (an extra IMDb page visit) on every future sync.
+            # Populated additively as new ones are discovered, see ScrapeIMDbOnline.__classifyChips /
             # DBControl.ensureIgnoredInterestExists (or its _NoCommit variant, when batched -- see
             # DBControl.transaction)
             self.c.execute("""CREATE TABLE ignored_interest_ids (
@@ -1154,13 +1155,13 @@ class DBControl:
 
     def getAllKnownIgnoredInterestIDs(self):
         """Set of all IMDb interest ids already known to be of a deliberately ignored kind --
-        franchise- or language-type (in ignored_interest_ids -- see ScrapeIMDbOnline.__classifyChips)."""
+        franchise-, language- or studio-type (in ignored_interest_ids -- see ScrapeIMDbOnline.__classifyChips)."""
         with self.conn:
             self.c.execute("SELECT imdb_interest_id FROM ignored_interest_ids")
             return set(row[0] for row in self.c.fetchall())
 
     def ensureIgnoredInterestExists(self, imdb_interest_id):
-        """Records a newly-discovered franchise- or language-type interest id into
+        """Records a newly-discovered franchise-, language- or studio-type interest id into
         ignored_interest_ids if not already known, so it's skipped without re-classification on
         future syncs. Public, self-committing -- see ensureInterestExists for the NoCommit-variant
         convention."""

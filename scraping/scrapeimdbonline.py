@@ -283,7 +283,7 @@ class ScrapeIMDbOnline:
         from DBControl.getIsoLanguageLookup/getIsoCountryLookup -- unlike knownInterestIDs, both are
         fixed, complete reference tables, so they're read-only here, never mutated (see
         __resolveLanguageCodes/__resolveCountryCodes). knownIgnoredIDs is a set of already-seen
-        franchise- or language-type interest ids (ignored entirely, see __classifyChips), also
+        franchise-, language- or studio-type interest ids (ignored entirely, see __classifyChips), also
         mutated in place. Returns (newInterestRegistrations, newIgnoredRegistrations):
         newInterestRegistrations is a list of (imdb_interest_id, name, description,
         parent_imdb_interest_id) tuples in dependency order (a subgenre's parent always appears
@@ -644,7 +644,7 @@ class ScrapeIMDbOnline:
         return result
 
     def __scrapeAllInterests(self, expectedIDString):
-        """Scrapes the title's COMPLETE interest list -- genres, subgenres and any franchise/language
+        """Scrapes the title's COMPLETE interest list -- genres, subgenres and any franchise/language/studio
         interests, as [(imdb_interest_id, name)] (an id is None for a genre only the page's genre list names, see below) -- from the currently-loaded main page's embedded
         __NEXT_DATA__ (mainColumnData.relatedInterests). The visible chip row (see
         __scrapeInterestChips), and the aboveTheFoldData.interests list behind it, are capped at 10
@@ -916,14 +916,15 @@ class ScrapeIMDbOnline:
         """Classifies every (imdb_interest_id, name) in chips as a top-level interest (IMDb's hero
         page labels these "Genre" for most, but "Form" for e.g. Documentary/Short and "Style" for
         Anime -- all three are treated identically here, just different IMDb labels for the same
-        parentless-interest role), subgenre, language, or franchise, visiting each not-yet-known
+        parentless-interest role), subgenre, language, franchise, or studio, visiting each not-yet-known
         id's IMDb interest page to determine which and scrape its description text. A subgenre's
         parent is NOT necessarily among the same title's other chips (a title can carry a subgenre
         without also being tagged with its parent directly), so the parent's id is resolved against
         IMDb's full interest directory instead. The parent is registered first if it too is new.
         knownInterestIDs is mutated in place.
 
-        Franchise-type interests (e.g. "Evil Dead") and language-type interests (e.g. "German") are
+        Franchise-type interests (e.g. "Evil Dead"), language-type interests (e.g. "German") and
+        studio-type interests (e.g. "Searchlight Pictures", not a genre at all) are
         recognized but deliberately ignored -- never attached to the title and never registered in
         interest_enum at all. A franchise relationship is already covered via IMDb connection
         parsing (see MediaConnection); languages come from the Details section instead (see
@@ -951,7 +952,7 @@ class ScrapeIMDbOnline:
         title (for media_interests -- ignored ids are never included); newInterestRegistrations is
         a list of (imdb_interest_id, name, description, parent_imdb_interest_id) tuples;
         newIgnoredRegistrations is a list of (imdb_interest_id, name, type) tuples, type being
-        "Franchise" or "Language" -- persist via DBControl (see main.py's step 13) in the order
+        "Franchise", "Language" or "Studio" -- persist via DBControl (see main.py's step 13) in the order
         returned; navigatedAway is True if classifying any chip navigated the browser
         away from the title's own main page (to a /interest/<slug>/ page), False if every chip was
         already known and the browser never left -- callers that need to be back on the main page
@@ -1015,6 +1016,9 @@ class ScrapeIMDbOnline:
         # return value, so nothing past this function needs to know which label IMDb actually used.
         subgenreTypes = ("Subgenre", "Technique")
 
+        # recognized, but never attached to a title -- see this method's docstring
+        ignoredTypes = ("Franchise", "Language", "Studio")
+
         def classify(interest_id, name):
             nonlocal navigatedAway
             navigatedAway = True
@@ -1043,10 +1047,10 @@ class ScrapeIMDbOnline:
                 const el = document.querySelector('[data-testid="interest-hero-type"]');
                 return el ? el.innerText.trim() : null;
             """)
-            if typeText not in topLevelTypes + subgenreTypes + ("Language", "Franchise"):
+            if typeText not in topLevelTypes + subgenreTypes + ignoredTypes:
                 raise ScrapingError("unexpected interest type '" + str(typeText) + "' for " + str(interest_id) + " (" + name + ")")
 
-            if typeText in ("Franchise", "Language"):
+            if typeText in ignoredTypes:
                 return (typeText, None, None)
 
             categoryTexts = self.browser.execute_script("""
@@ -1087,7 +1091,7 @@ class ScrapeIMDbOnline:
 
             typeText, parentName, description = classify(chip_id, chip_name)
 
-            if typeText in ("Franchise", "Language"):
+            if typeText in ignoredTypes:
                 newIgnoredRegistrations.append((chip_id, chip_name, typeText))
                 knownIgnoredIDs.add(chip_id)
                 continue
