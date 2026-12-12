@@ -640,7 +640,9 @@ _CREATOR_DETAILS = re.compile(r"(series |co-)?(created|developed)( for televisio
 
 # A writer credit for the SOURCE MATERIAL rather than for writing: "based on the novel by", "inspired by",
 # "suggested by the motion picture written by", "book", "novel", "characters created by", "original
-# creator", ... (shown as "Based on"). "story by", "screenplay", "teleplay" and "adaptation" are writing.
+# creator", ... (shown as "Based on"). So is an earlier work's script, as remakes and sequels credit it: "earlier
+# screenplay", "(1978 screenplay)", "television series". "story by", "screenplay", "teleplay" and "adaptation" are
+# writing -- as are "original screenplay" and "original story", which nearly always mean this very title's.
 _SOURCE_DETAILS = re.compile(
     r"(loosely |partly |partially )?(based|inspired|suggested)\b"
     r"|(original )?(novels?|novellas?|books?|plays?|short stories|short story|comics?|graphic novels?|characters?)\b"
@@ -649,12 +651,17 @@ _SOURCE_DETAILS = re.compile(
     r"|(original )?(story|screenplay):? \"" # a quoted title right after: the earlier work (story "Children of the Corn", screenplay "Yojimbo")
     r"|from the (novel|book|story|play|comic)\b|adapted from\b|this work contains material from\b"
     r"|\(?(\d{4} )?(short )?(film|motion picture)\b" # film "Fright Night", motion picture "Rec", (1970 film "...")
-    r"|memoirs?\b|(epic )?poem\b|song \"|musical book\b", re.IGNORECASE)
+    r"|memoirs?\b|(epic )?poem\b|song \"|musical book\b"
+    r"|earlier\b|television series\b|\(\d{4} (screenplay|story|teleplay|script)\b", re.IGNORECASE)
+
+# the name a person is credited under, where it differs: "(as Stephen Miller)"
+_ALIAS = re.compile(r"\s*\(as [^)]*\)")
 
 def _creditRole(role_id, details, isSeries):
     """The key a credit is listed under: its role id, except that a writer credit may really be a
     series-wide creator credit ("creators", series only) or a source-material credit ("source")."""
     if role_id == 2 and details:
+        details = _ALIAS.sub("", details).strip() # "(as Stephen Miller) (1981 story)": the wording follows the alias
         if isSeries and _CREATOR_DETAILS.match(details):
             return "creators"
         if _SOURCE_DETAILS.match(details):
@@ -713,8 +720,9 @@ def _personTitleRoles(person_id):
 def _sourceDetails(details):
     """A source credit's wording as shown behind the person's name: without "(as <alias>)", the
     trailing "&"/"and" IMDb adds when a credit is shared and the dangling "by" ("based on the novel
-    by" -> "based on the novel"; also "written by", "created by"). None if nothing is left."""
-    details = re.sub(r"\s*\(as [^)]*\)", "", details)
+    by" -> "based on the novel"; also "written by", "created by"), and without the parentheses of a wording that
+    begins with them ("(1978 screenplay)"), since it is shown inside a pair. None if nothing is left."""
+    details = re.sub(r"^\(([^()]*)\)", r"\1", _ALIAS.sub("", details).strip())
     while True:
         cleaned = re.sub(r"\s+(&|and|(written |created )?by)$", "", details.strip())
         if cleaned == details:
