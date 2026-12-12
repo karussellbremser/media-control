@@ -1292,7 +1292,42 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	personInput.addEventListener('blur', () => setTimeout(hideSuggestions, 150));
 
-	// every filter but the person's back to its default (title search, type, years/rating/votes, language, genres and
+	// what the filtered person did on a title, as /search sends it with a person filter: [[kind, episodes], ...]
+	const ROLE_NAMES = {created: 'Created', directed: 'Directed', written: 'Written', basedon: 'Based on', cast: 'Cast'};
+	const ROLE_ICONS = {
+		created: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5.9 1.2.9 2V16h5.4v-.2c0-.8.3-1.5.9-2A6 6 0 0 0 12 3Z',
+		directed: 'M4 10h16v10H4zM4 10l-.6-3.4 15.4-3 .7 3.4zM8 5.8l2.6 3M13 4.8l2.6 3',
+		written: 'M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3.5 3.5',
+		basedon: 'M12 6c-2-1.6-5-2-8-1.4v13c3-.6 6-.2 8 1.4 2-1.6 5-2 8-1.4v-13C17 4 14 4.4 12 6zM12 6v13',
+		cast: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6'
+	};
+
+	// grid view: the band at the bottom of a cover
+	function roleBand(roles) {
+		const band = makeEl('div', 'roleBand', roles.map(([kind]) => ROLE_NAMES[kind]).join(' · '));
+		band.title = band.textContent;
+		return band;
+	}
+
+	// list view: a chip per role, for a series with the number of episodes
+	function roleChips(roles, isSeries) {
+		const chips = makeEl('div', 'roleChips');
+		roles.forEach(([kind, episodes]) => {
+			const chip = makeEl('span', 'roleChip');
+			const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			icon.setAttribute('viewBox', '0 0 24 24');
+			icon.setAttribute('aria-hidden', 'true');
+			const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+			path.setAttribute('d', ROLE_ICONS[kind]);
+			icon.appendChild(path);
+			chip.append(icon, ROLE_NAMES[kind]);
+			if (isSeries) chip.appendChild(makeEl('span', 'roleEpisodes', episodes + ' ep.'));
+			chips.appendChild(chip);
+		});
+		return chips;
+	}
+
+	// every filter but the person's back to its default (title search, type,years/rating/votes, language, genres and
 	// subgenres incl. NOT ones) -- the sort order and the view stay as they are
 	function clearOtherFilters() {
 		input.value = '';
@@ -1467,7 +1502,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (data.length === 0) {
                     allLoaded = true;
                 } else {
-                    data.forEach(([imdb_id, originalTitle, startYear, endYear, rating_mul10, numVotes, genres, totalEpisodes, ownedEpisodes, isSeries, wontAdd]) => {
+                    data.forEach(([imdb_id, originalTitle, startYear, endYear, rating_mul10, numVotes, genres, totalEpisodes, ownedEpisodes, isSeries, wontAdd, personRoles]) => {
 						const img = document.createElement('img');
 						// the placeholder shimmer (see .coverImage in index.html) ends when the image arrives or fails; the
 						// listeners come before src is set, so even an instantly-cached cover can't slip past them
@@ -1523,6 +1558,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 							const textBlock = document.createElement('div');
 							textBlock.appendChild(titleElem);
+							if (personRoles) textBlock.appendChild(roleChips(personRoles, isSeries));
 							textBlock.appendChild(ratingsElem);
 							textBlock.appendChild(genresElem);
 
@@ -1551,6 +1587,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 							imgWrapper.appendChild(img);
 							imgWrapper.appendChild(overlay);
+
+							if (personRoles) {
+								imgWrapper.classList.add('imgWrapper--roles');
+								imgWrapper.appendChild(roleBand(personRoles));
+							}
 
 							if (isPartialSeries || isFullSeries) {
 								imgWrapper.appendChild(ownershipBadge(ownedEpisodes, totalEpisodes, wontAdd, true));

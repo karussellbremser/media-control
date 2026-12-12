@@ -530,6 +530,10 @@ def search():
         media = queryMedia(filters, args.get('sort', 'year'), args.get('order', 'desc'), limit, offset, random_seed)
         # the total only changes with the filters, not with the page, so only the first page asks for it
         total = countMedia(filters) if page == 1 else None
+        if person_id is not None and media:
+            # with a person filter, each title also says what that person did on it (all of it, ticked or not)
+            roles = _personTitleRoles(person_id)
+            media = [list(row) + [roles.get(row[0], [])] for row in media]
     except sqlite3.Error as e:
         return jsonify({"error": str(e)}), 503
     response = jsonify(media)
@@ -685,6 +689,26 @@ def _connect():
     conn.create_function("credit_kind", 3, lambda role_id, details, isSeries: _creditKind(role_id, details, bool(isSeries)), deterministic=True)
     conn.create_function("fold", 1, _fold, deterministic=True)
     return conn
+
+def _personTitleRoles(person_id):
+    """{title id: [[kind, episodes], ...]}: the kinds of credit (CREDIT_KINDS, in that order) a person has on each
+    title, a series through its episodes' credits -- with the number of episodes (a movie: 1)."""
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT c.imdb_id, e.series_imdb_id, c.role_id, c.details
+        FROM credits c JOIN media e ON e.imdb_id = c.imdb_id
+        WHERE c.person_id = ?
+    """, (person_id,))
+    found = collections.defaultdict(set) # (title, kind): the ids credited -- the movie itself, or episodes
+    for imdb_id, series_imdb_id, role_id, details in cursor.fetchall():
+        isSeries = series_imdb_id is not None
+        found[(series_imdb_id if isSeries else imdb_id, _creditKind(role_id, details, isSeries))].add(imdb_id)
+    conn.close()
+    roles = collections.defaultdict(list)
+    for title, kind in sorted(found, key=lambda key: (key[0], CREDIT_KINDS.index(key[1]))):
+        roles[title].append([kind, len(found[(title, kind)])])
+    return roles
 
 def _sourceDetails(details):
     """A source credit's wording as shown behind the person's name: without "(as <alias>)", the

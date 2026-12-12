@@ -606,7 +606,63 @@
 		.imgWrapper:hover .overlay {
 			opacity: 1;
 		}
-		
+
+		/* person filter: what that person did on the title, as a band at the bottom of the cover (the hover overlay's
+		   text moves up to stay above it) and as chips in the list view */
+		.roleBand {
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 1;
+			padding: 5px 6px 6px;
+			background: rgba(0, 0, 0, 0.78);
+			color: white;
+			font-size: 13px;
+			font-weight: 600;
+			line-height: 18px;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			border-radius: 0 0 6px 6px;
+		}
+
+		.imgWrapper--roles .overlay {
+			padding-bottom: 36px;
+		}
+
+		.roleChips {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 6px;
+			margin: -6px 0 8px;
+		}
+
+		.roleChip {
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			padding: 2px 10px 2px 8px;
+			border-radius: 11px;
+			background: #3d6fb4;
+			color: white;
+			font-size: 12px;
+		}
+
+		.roleChip svg {
+			width: 13px;
+			height: 13px;
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.8;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+
+		.roleEpisodes {
+			opacity: 0.75;
+		}
+
 		.sidebar.collapsed {
 			width: 40px;
 			padding: 4px;
