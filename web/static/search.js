@@ -1156,14 +1156,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	// ---- person filter
 
-	// filters the list by a person (and shows the sidebar's chip with the kinds of credit the person has, all ticked)
+	// filters the list by a person (and shows the sidebar's chip with the kinds of credit the person has, all ticked).
+	// The search doesn't wait for the chip's data: it needs the id only (no kinds given = all of them, which is what the
+	// chip will have ticked), so the two requests go out side by side.
 	function setPerson(personId) {
+		const previous = currentPerson && !currentPerson.pending ? currentPerson : null;
+		const wanted = {id: personId, pending: true};
+		currentPerson = wanted;
+		personFilterEl.hidden = true; // what it still shows is somebody else's
+		resetAndSearch();
 		fetch('/person/' + personId)
 			.then(response => {
 				if (!response.ok) throw new Error('person request failed with status ' + response.status);
 				return response.json();
 			})
 			.then(p => {
+				if (currentPerson !== wanted) return; // cleared, or another person chosen, meanwhile
 				currentPerson = p;
 				personChipName.textContent = p.name;
 				personChipName.title = (p.birthYear ? 'b. ' + p.birthYear + (p.deathYear ? ', d. ' + p.deathYear : '') + ' \u00B7 ' : '') +
@@ -1178,11 +1186,14 @@ document.addEventListener('DOMContentLoaded', () => {
 				});
 				personFilterEl.hidden = false;
 				if (sidebarCollapsed) toggleBtn.click(); // the chip must be visible
-				resetAndSearch();
 			})
 			.catch(err => {
 				console.error(err);
-				errorBanner.classList.remove('hidden');
+				if (currentPerson !== wanted) return;
+				// a filter without its chip couldn't be seen or removed: back to what was there before
+				currentPerson = previous;
+				personFilterEl.hidden = previous === null;
+				resetAndSearch().then(() => errorBanner.classList.remove('hidden')); // a successful search hides it
 			});
 	}
 
@@ -1397,7 +1408,7 @@ document.addEventListener('DOMContentLoaded', () => {
 	function resetAndSearch() {
 		currentPage = 1;
 		allLoaded = false;
-		fetchResults(input.value, false);
+		return fetchResults(input.value, false);
 	}
 
     function fetchResults(query, append=false) {
@@ -1443,7 +1454,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 		if (currentPerson) {
 			params.set('person', currentPerson.id);
-			params.set('person_roles', personRoleCheckboxes.filter(cb => cb.checked).map(cb => cb.value).join(','));
+			if (!currentPerson.pending) params.set('person_roles', personRoleCheckboxes.filter(cb => cb.checked).map(cb => cb.value).join(','));
 		}
 
 		genreCheckboxes.forEach(cb => {
@@ -1474,7 +1485,7 @@ document.addEventListener('DOMContentLoaded', () => {
 		if (!append) noteFilters(params);
 
 		let totalCount = null; // only sent with the first page (see server.py's search)
-        fetch(`/search?${params.toString()}`, { signal: thisSearchController.signal })
+        return fetch(`/search?${params.toString()}`, { signal: thisSearchController.signal })
             .then(response => {
                 if (!response.ok) {
                     throw new Error('search request failed with status ' + response.status);
