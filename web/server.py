@@ -1167,16 +1167,19 @@ def _versions(cursor, imdb_id, internal=False, mergeParts=False):
 # "Part 2", "part2", "Director's Cut, Part 2", "Director's Cut Part 2": only the word Part ignores case; what comes before it
 # (after the comma or the space) names the version the parts are of
 _PART_VERSION = re.compile(r"(?:(?P<prefix>.*?)(?:\s*,\s*|\s+))?(?i:part)\s*(?P<number>\d+)")
+# only files named NAME_contPt<N>.mkv are the parts of one film with an intermission (see scraping/scrapelocal.py): other files
+# whose versions are called "Part N" stay versions of their own
+_PART_FILE = re.compile(r"_contPt\d+\.[^.]+$")
 
 def _mergeParts(versions):
     """Replaces, in versions (the dict _versions is building, by file name), the parts of a film with an intermission by one
-    version each: the versions named "Part 1", "Part 2", ... or "<name>, Part 1", "<name>, Part 2", ... form a group per
-    <name> (compared exactly), which is merged when its numbers run from 1 to n without a gap (n >= 2) and the parts agree
+    version each: of the files named NAME_contPt<N>, the versions named "Part 1", "Part 2", ... or "<name>, Part 1",
+    "<name>, Part 2", ... form a group per <name> (compared exactly), which is merged when its numbers run from 1 to n without a gap (n >= 2) and the parts agree
     (see _mergedParts). Anything else stays as it is: the separate versions show what is missing or different."""
     groups = {}
     for filename, version in versions.items():
         match = _PART_VERSION.fullmatch(version["name"] or "")
-        if match:
+        if match and _PART_FILE.search(filename):
             groups.setdefault((match.group("prefix") or "").strip(), []).append((int(match.group("number")), filename))
     for prefix, members in groups.items():
         members.sort()
